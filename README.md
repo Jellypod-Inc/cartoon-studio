@@ -10,7 +10,7 @@ An open-source desktop studio — script in, MP4 out. Bring your own API keys; n
 
 [![License](https://img.shields.io/badge/license-Apache_2.0-blue?style=flat-square)](LICENSE)
 [![Electron](https://img.shields.io/badge/built_with-Electron-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
-[![Node](https://img.shields.io/badge/Node-≥20-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/Node-≥24-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Stars](https://img.shields.io/github/stars/Jellypod-Inc/cartoon-studio?style=flat-square&logo=github&label=stars)](https://github.com/Jellypod-Inc/cartoon-studio/stargazers)
 
 **[Install](#install)** · **[Run from source](#run-from-source)** · **[Three screens](#three-screens-three-jobs)** · **[How it works](#how-it-works)** · **[Built on](#built-on)** · **[API keys](#bring-your-own-api-keys)**
@@ -44,7 +44,7 @@ Both warnings disappear once we ship signed builds.
 
 ## Run from source
 
-You only need **Node ≥ 20**. `ffmpeg` and Chrome are bundled via `postinstall`.
+You only need **Node ≥ 24** (the repo pins `24` via `.nvmrc` — run `nvm use` to match CI). `ffmpeg` and Chrome are bundled via `postinstall`.
 
 ```bash
 git clone https://github.com/Jellypod-Inc/cartoon-studio.git
