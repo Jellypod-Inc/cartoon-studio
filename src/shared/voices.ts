@@ -96,7 +96,9 @@ export const PROVIDERS: readonly ProviderSpec[] = [
 ] as const;
 
 // ── ElevenLabs ────────────────────────────────────────────────────────────
-const ELEVENLABS_MODEL = 'elevenlabs/eleven_multilingual_v2';
+// Eleven v3 — most expressive model. Voice IDs carry over from v2, and the
+// /with-timestamps endpoint accepts it as model_id (same response shape).
+const ELEVENLABS_MODEL = 'elevenlabs/eleven_v3';
 const ELEVENLABS_VOICES: VoiceOption[] = [
   { provider: 'elevenlabs', model: ELEVENLABS_MODEL, voice: '9BWtsMINqrJLrRacOk9x', label: 'Aria · young female (US)' },
   { provider: 'elevenlabs', model: ELEVENLABS_MODEL, voice: 'CwhRBWXzGAHq8TQ4Fs17', label: 'Roger · middle-aged male (US)' },
