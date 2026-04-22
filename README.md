@@ -9,7 +9,6 @@
 An open-source desktop studio — script in, MP4 out. Bring your own API keys; no telemetry, no cloud.
 
 [![License](https://img.shields.io/badge/license-Apache_2.0-blue?style=flat-square)](LICENSE)
-[![Status](https://img.shields.io/badge/status-prototype-FF5B1F?style=flat-square)](#status)
 [![Electron](https://img.shields.io/badge/built_with-Electron-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![Node](https://img.shields.io/badge/Node-≥20-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Stars](https://img.shields.io/github/stars/btpod/cartoon-studio?style=flat-square&logo=github&label=stars)](https://github.com/btpod/cartoon-studio/stargazers)
@@ -43,12 +42,14 @@ npm start
 
 ## How it works
 
-```
-script ─→ TTS w/ word timestamps ─→ vowel→mouth cues
-                                              ↓
-                            SVG character w/ 9-shape mouth rig
-                                              ↓
-                composition HTML ─→ HyperFrames render ─→ .mp4
+```mermaid
+flowchart TD
+    A([Script]) --> B[TTS · word timestamps]
+    D([SVG character · 9-shape mouth rig]) --> E
+    B --> C[Mouth cues from vowels]
+    C --> E[Composition HTML]
+    E --> F[HyperFrames render]
+    F --> G([MP4])
 ```
 
 What runs through an LLM and what doesn't:
@@ -119,10 +120,6 @@ Forge is configured to:
 
 - Bundle `resources/defaults/` as `extraResource` so default characters & scenes ship with the app.
 - Unpack `node_modules/hyperframes/**` from the asar so the render child process can resolve the CLI entry.
-
-## Status
-
-**v0.1 — prototype.** End-to-end pipeline working. Built as a desktop app (Electron) with editorial UI (Newsreader / Switzer / Departure Mono). Bring your own keys; no telemetry, no cloud. Pre-built binaries and code-signing are next.
 
 ## License
 
