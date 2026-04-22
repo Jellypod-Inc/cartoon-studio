@@ -75,15 +75,7 @@ export type IpcApi = {
     premise: string;
     cast: Array<{ id: string; name: string }>;
     lineCount: number;
-  }) => Promise<
-    Array<{
-      speakerId: string;
-      text: string;
-      provider: string;
-      model: string;
-      voice: string;
-    }>
-  >;
+  }) => Promise<Array<{ speakerId: string; text: string }>>;
   llmRewriteLine: (args: {
     text: string;
     instruction: string;
