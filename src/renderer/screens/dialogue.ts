@@ -581,7 +581,7 @@ async function runWriteDialogue(): Promise<void> {
   const result = await openFormModal({
     title: 'Write dialogue with AI',
     description:
-      'Give the model a premise and a line count. It writes the lines as an array of cards — audio is generated separately (per-line ▶ or Generate all audio).',
+      'Give the model a premise. Leave the line count blank to let it pick a natural length, or pin it to a specific number. Audio is generated separately (per-line ▶ or Generate all audio).',
     fields: [
       {
         id: 'premise',
@@ -594,20 +594,23 @@ async function runWriteDialogue(): Promise<void> {
       },
       {
         id: 'lineCount',
-        label: 'How many lines?',
+        label: 'How many lines? (optional)',
         type: 'number',
-        defaultValue: 6,
         min: 1,
-        max: 50,
-        required: true,
+        max: 20,
+        required: false,
+        placeholder: 'Auto — model picks 4-16 based on the premise',
       },
     ],
     submitLabel: 'Write',
   });
   if (!result) return;
   const premise = result.premise;
-  const lineCount = parseInt(result.lineCount, 10);
-  if (!Number.isFinite(lineCount) || lineCount <= 0) return;
+  // Empty field → undefined → auto. A value in range pins the exact count.
+  const raw = result.lineCount.trim();
+  const parsed = raw ? parseInt(raw, 10) : NaN;
+  const lineCount =
+    Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
   if (writeBtn) writeBtn.disabled = true;
   writeSpinner?.classList.remove('hidden');
   if (writeLabel) writeLabel.textContent = 'Writing…';

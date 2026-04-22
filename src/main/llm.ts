@@ -33,7 +33,9 @@ export function buildOpenAIClient(): OpenAI {
   return client();
 }
 
-const DIALOGUE_SYSTEM = `You are a comedy writer for short animated dialogues in the style of South Park: punchy, conversational, irreverent. Each line is delivered by exactly one character. Keep lines under 25 words; aim for a natural back-and-forth rhythm. Avoid stage directions, parentheticals, or speaker prefixes — just the spoken text. Match each line to a speakerId from the provided cast.`;
+const DIALOGUE_SYSTEM = `You are a comedy writer for short animated dialogues in the style of South Park: punchy, conversational, irreverent. Each line is delivered by exactly one character. Keep lines under 25 words; aim for a natural back-and-forth rhythm. Avoid stage directions, parentheticals, or speaker prefixes — just the spoken text. Match each line to a speakerId from the provided cast.
+
+When the user doesn't specify a line count, scale the length to the premise: 4-6 lines for a quick gag, 8-12 for a fuller bit, up to 16 if the premise genuinely calls for it. Never pad — end when the exchange lands. Don't exceed 20 lines.`;
 
 const REWRITE_SYSTEM = `You are an editor for short animated dialogues. You rewrite a single spoken line per the user's instruction without adding stage directions, parentheticals, or quotation marks. Return only the rewritten line as plain text — no explanation, no preamble.`;
 
@@ -45,13 +47,14 @@ const DialogueSchema = z.object({
         text: z.string(),
       }),
     )
-    .min(1),
+    .min(1)
+    .max(20),
 });
 
 export async function generateDialogue(args: {
   premise: string;
   cast: Cast;
-  lineCount: number;
+  lineCount?: number;
 }): Promise<GeneratedLine[]> {
   if (args.cast.length === 0) {
     throw new Error(
@@ -60,12 +63,16 @@ export async function generateDialogue(args: {
   }
 
   const c = client();
+  const lengthDirective =
+    args.lineCount && args.lineCount > 0
+      ? `Write exactly ${args.lineCount} lines of dialogue.`
+      : `Write a dialogue whose length fits the premise — follow the guidance in the system prompt.`;
   const userPrompt = `Premise: ${args.premise}
 
 Cast (use these speakerId values verbatim):
 ${args.cast.map((c) => `- ${c.id} → ${c.name}`).join('\n')}
 
-Write ${args.lineCount} lines of dialogue. Distribute lines across all listed speakers.`;
+${lengthDirective} Distribute lines across all listed speakers.`;
 
   const completion = await c.chat.completions.parse({
     model: DIALOGUE_MODEL,
