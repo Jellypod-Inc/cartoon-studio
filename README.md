@@ -28,7 +28,7 @@ Grab the latest build for your platform from the [**Releases page**](https://git
 - **macOS** (Apple Silicon) — `.zip` containing `Cartoon Studio.app`. Unzip, drag to **Applications**.
 - **Windows** — `Setup.exe` installer. Run it.
 
-Intel Macs aren't built natively yet — they'll run via Rosetta 2 from the arm64 build, with some startup overhead. Linux users should build from source (`.deb` / `.rpm` targets are configured but not published).
+Intel Macs aren't supported by the current prebuilt binary — please [build from source](#run-from-source) on Intel hardware. Linux users should also build from source (`.deb` / `.rpm` targets are configured but not published).
 
 ### First launch — unsigned build warnings
 
