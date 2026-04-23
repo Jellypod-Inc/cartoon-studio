@@ -9,6 +9,11 @@ const currentTime = signal(0);
 const totalDuration = signal(0);
 type ViewMode = 'landscape' | 'portrait';
 const viewMode = signal<ViewMode>('landscape');
+// Covers the window after the render itself finishes (status flips to
+// 'saved' or 'render-failed') but before the preview HTML has been
+// rebuilt back to landscape. Without this, the Render button re-enables
+// a beat too early and a second click could overlap with the restore.
+const isPostRenderBuilding = signal(false);
 
 // Status is a union of compact labels — no long paths, no raw log lines, no
 // layout shift. Details (e.g. the output path) live in separate state that's
@@ -201,12 +206,20 @@ export function mountPlay(root: HTMLElement): void {
       // Restore the preview-oriented HTML on disk (landscape, no baked
       // camera) so the next iframe reload shows a live-switchable preview
       // again. Swallow failures — a build error here isn't worth surfacing.
+      // Guard the Render button while this runs: status has already flipped
+      // to 'saved'/'render-failed' by now, so without this flag a quick
+      // click could start a second render on top of the restore build.
       if (renderMode !== 'landscape') {
-        await window.api
-          .buildComposition(currentShow.value.id)
-          .catch(() => {
-            /* non-fatal — preview restores on next reload */
-          });
+        isPostRenderBuilding.value = true;
+        try {
+          await window.api
+            .buildComposition(currentShow.value.id)
+            .catch(() => {
+              /* non-fatal — preview restores on next reload */
+            });
+        } finally {
+          isPostRenderBuilding.value = false;
+        }
       }
     }
   });
@@ -251,9 +264,10 @@ export function mountPlay(root: HTMLElement): void {
     loadingOverlay.style.display = ready ? 'none' : '';
   });
   effect(() => {
-    const rendering = status.value.kind === 'rendering';
-    renderBtn.disabled = rendering;
-    renderBtn.textContent = rendering ? 'Rendering…' : 'Render ↗ MP4';
+    const busy =
+      status.value.kind === 'rendering' || isPostRenderBuilding.value;
+    renderBtn.disabled = busy;
+    renderBtn.textContent = busy ? 'Rendering…' : 'Render ↗ MP4';
   });
   effect(() => {
     playPauseBtn.textContent = isPlaying.value ? 'Pause' : 'Play';

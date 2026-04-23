@@ -9,6 +9,14 @@ import { buildMouthCues, type Cue } from './cues';
 const STAGE_W = 1920;
 const STAGE_H = 1080;
 const GAP_S = 0.35;
+// Portrait pan timing — shared between the live preview camera and the
+// render-time baked timeline so what the user previews matches the final
+// MP4 frame-for-frame. Duration is the tween length; lead is how far
+// before a segment's start the pan begins so it lands roughly on the
+// first beat of the new line.
+const PORTRAIT_PAN_DURATION = 0.4;
+const PORTRAIT_PAN_LEAD = 0.15;
+const PORTRAIT_PAN_EASE = 'power2.out';
 
 // Resolve the bundled GSAP so we can serve it locally. Loading from a CDN
 // works in the Electron preview (it has network), but HyperFrames' headless
@@ -268,8 +276,8 @@ ${audioTags}
           // Vertical offset from character feet to face centre, in stage
           // height units. 0.35 lands on the torso/head of a typical rig.
           var FACE_OFFSET = 0.35;
-          var PAN_DURATION = 0.5;
-          var PAN_EASE = 'power2.out';
+          var PAN_DURATION = ${PORTRAIT_PAN_DURATION};
+          var PAN_EASE = '${PORTRAIT_PAN_EASE}';
 
           var vp = document.querySelector('.viewport');
           var stage = document.querySelector('.stage');
@@ -415,8 +423,9 @@ ${audioTags}
           var cam = window.__agentParkCamera;
           var stage = document.querySelector('.stage');
           if (cam && stage && cam.mode() === 'portrait') {
-            var PAN_LEAD = 0.15;
-            var PAN_DURATION = 0.4;
+            var PAN_LEAD = ${PORTRAIT_PAN_LEAD};
+            var PAN_DURATION = ${PORTRAIT_PAN_DURATION};
+            var PAN_EASE = '${PORTRAIT_PAN_EASE}';
             var lastSpeaker = null;
             S.segments.forEach(function (seg) {
               if (seg.speaker === lastSpeaker) return;
@@ -425,7 +434,7 @@ ${audioTags}
               var t = Math.max(0, seg.startAt - PAN_LEAD);
               tl.to(
                 stage,
-                { x: c.x, y: c.y, scale: c.scale, duration: PAN_DURATION, ease: 'power2.out' },
+                { x: c.x, y: c.y, scale: c.scale, duration: PAN_DURATION, ease: PAN_EASE },
                 t,
               );
             });
