@@ -41,7 +41,22 @@ export type BuildResult = {
   missingLines: string[];
 };
 
-export async function buildComposition(show: Show): Promise<BuildResult> {
+export type ViewMode = 'landscape' | 'portrait';
+
+export type BuildOptions = {
+  // Default 'landscape' matches the preview iframe. 'portrait' is used
+  // when exporting a 9:16 MP4 — the HTML is rebuilt with a 1080x1920
+  // viewport and camera tweens baked into the GSAP timeline so the
+  // render pipeline (which seeks the timeline per frame) captures the
+  // speaker-follow pans.
+  viewMode?: ViewMode;
+};
+
+export async function buildComposition(
+  show: Show,
+  options: BuildOptions = {},
+): Promise<BuildResult> {
+  const viewMode: ViewMode = options.viewMode ?? 'landscape';
   const dir = showWorkingDir(show.id);
   await fs.mkdir(dir, { recursive: true });
 
@@ -73,10 +88,20 @@ export async function buildComposition(show: Show): Promise<BuildResult> {
 
   const totalDuration = +Math.max(0, cursor - GAP_S + 0.5).toFixed(3);
   const speakers = [...new Set(segments.map((s) => s.speaker))];
+  // Character positions (normalized 0..1) are needed in the iframe so the
+  // portrait-mode camera can look up the active speaker's stage coordinates
+  // without another round-trip to the main process.
+  const characters = show.characters.map((c) => ({
+    id: c.id,
+    x: c.x,
+    y: c.y,
+    scale: c.scale,
+  }));
   const sceneData = {
     scene: show.id,
     duration: totalDuration,
     speakers,
+    characters,
     segments,
   };
   const sceneJsPath = path.join(dir, 'scene.js');
@@ -96,7 +121,7 @@ export async function buildComposition(show: Show): Promise<BuildResult> {
   // it seeks the registered timeline per frame) and the mouth animates.
   await fs.writeFile(path.join(dir, 'player.js'), PLAYER_JS, 'utf8');
 
-  const html = renderHtml(show, segments, totalDuration);
+  const html = renderHtml(show, segments, totalDuration, viewMode);
   // Write as index.html so hyperframes render auto-discovers the composition
   // when we point it at the show working dir.
   const compPath = path.join(dir, 'index.html');
@@ -115,7 +140,15 @@ function renderHtml(
   show: Show,
   segments: Segment[],
   totalDuration: number,
+  viewMode: ViewMode,
 ): string {
+  // The output viewport is what HyperFrames renders. The stage inside is
+  // always 1920x1080 — character positions (normalized 0..1) resolve against
+  // stage coords regardless of the output aspect. Portrait just means the
+  // camera crops the stage to a 1080x1920 window centered on the speaker.
+  const outW = viewMode === 'portrait' ? STAGE_H : STAGE_W; // 1080 vs 1920
+  const outH = viewMode === 'portrait' ? STAGE_W : STAGE_H; // 1920 vs 1080
+
   const bgImg = show.scene
     ? `<img class="scene-bg" src="${svgDataUri(show.scene.svg)}" alt="" />`
     : '';
@@ -150,17 +183,30 @@ function renderHtml(
       html, body {
         width: 100%; height: 100%; overflow: hidden; background: #111;
       }
-      /* Take the composition out of flow and center it via transform so the
-         1920x1080 box never forces scrollbars that steal from innerWidth /
-         innerHeight — that was the root cause of the preview always looking
-         "zoomed in" (scale was being computed against a scrollbar-shrunk
-         viewport). */
-      [data-composition-id="${show.id}"] {
+      /* Viewport is the output frame — 1920x1080 (landscape) or 1080x1920
+         (portrait). HyperFrames reads data-width/data-height off this
+         element to size the render. In preview, the script below scales
+         it to fit the iframe; in render the body matches viewport size
+         so the fit-scale is 1. */
+      .viewport[data-composition-id="${show.id}"] {
         position: absolute; top: 50%; left: 50%;
-        width: ${STAGE_W}px; height: ${STAGE_H}px;
+        width: ${outW}px; height: ${outH}px;
         background: #111; color: #1a1a1a; overflow: hidden;
         transform-origin: center center;
         transform: translate(-50%, -50%) scale(1);
+      }
+      /* Stage is the 1920x1080 world where characters live. The camera
+         transform on this element (scale + translate) is what pans to
+         the active speaker in portrait mode; in landscape it's identity
+         and the stage fills the viewport exactly. */
+      .stage {
+        position: absolute;
+        top: 50%; left: 50%;
+        width: ${STAGE_W}px; height: ${STAGE_H}px;
+        margin-top: ${-STAGE_H / 2}px;
+        margin-left: ${-STAGE_W / 2}px;
+        transform-origin: center center;
+        /* transform is managed by GSAP (camera script + baked timeline) */
       }
       .scene-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; }
       .slot { position: absolute; transform-origin: bottom center; }
@@ -170,36 +216,168 @@ function renderHtml(
     </style>
   </head>
   <body>
-    <div data-composition-id="${show.id}" data-width="${STAGE_W}" data-height="${STAGE_H}" data-start="0" data-duration="${totalDuration}">
-      ${bgImg}
-      ${characters}
+    <div class="viewport" data-composition-id="${show.id}" data-width="${outW}" data-height="${outH}" data-start="0" data-duration="${totalDuration}" data-view-mode="${viewMode}">
+      <div class="stage">
+        ${bgImg}
+        ${characters}
+      </div>
 ${audioTags}
       <script src="scene.js"></script>
       <script src="gsap.min.js"></script>
       <script>
-        // Scale-to-fit: keep the inner stage at native ${STAGE_W}x${STAGE_H}
-        // (HyperFrames renders pixel-accurate at full resolution) while
-        // letting it fit any preview iframe size. Reads clientWidth/Height
-        // on documentElement so scrollbars (which Electron may add even with
-        // overflow:hidden during initial layout) don't distort the fit.
+        // Viewport fit: scales the output frame (.viewport) down to fit
+        // the iframe/body. In the render path the body matches the
+        // viewport size exactly, so the fit scale resolves to 1 and this
+        // is effectively a no-op. Re-reads outW/outH from the dataset on
+        // every fit so the preview mode-toggle (which mutates the dataset
+        // + style) flows through without a separate handshake.
         (function () {
-          var root = document.querySelector('[data-composition-id]');
-          if (!root) return;
+          var vp = document.querySelector('.viewport');
+          if (!vp) return;
           function fit() {
+            var outW = parseInt(vp.dataset.width, 10) || 1920;
+            var outH = parseInt(vp.dataset.height, 10) || 1080;
             var w = document.documentElement.clientWidth || window.innerWidth;
             var h = document.documentElement.clientHeight || window.innerHeight;
-            var s = Math.min(w / ${STAGE_W}, h / ${STAGE_H});
+            var s = Math.min(w / outW, h / outH);
             if (Math.abs(s - 1) < 0.01) s = 1;
-            // Center via translate(-50%, -50%); scale is relative to the
-            // element's own center (transform-origin: center center).
-            root.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
+            vp.style.transform = 'translate(-50%, -50%) scale(' + s + ')';
           }
           fit();
-          // Refit after layout / fonts settle. We intentionally avoid
-          // requestAnimationFrame here so HyperFrames' inline-script scanner
-          // stays happy and keeps normal render mode.
           window.addEventListener('resize', fit);
           window.addEventListener('load', fit);
+        })();
+      </script>
+      <script>
+        // Camera manager. Targets .stage (the 1920x1080 inner frame) and
+        // applies a GSAP transform (x/y/scale) that positions the stage
+        // inside the viewport. Two modes:
+        //   landscape — identity (stage fills viewport 1:1).
+        //   portrait  — cover the viewport by height, translate the stage
+        //               so the active speaker's face sits at viewport
+        //               centre, clamped to stage edges.
+        //
+        // Initial mode is read from the viewport's data-view-mode, which
+        // is baked at build time. Preview can switch modes at runtime via
+        // a parent postMessage; render has the mode baked and the timeline
+        // below also bakes per-segment camera tweens so HyperFrames' per-
+        // frame seek captures the pans.
+        (function () {
+          var STAGE_W = ${STAGE_W};
+          var STAGE_H = ${STAGE_H};
+          // Vertical offset from character feet to face centre, in stage
+          // height units. 0.35 lands on the torso/head of a typical rig.
+          var FACE_OFFSET = 0.35;
+          var PAN_DURATION = 0.5;
+          var PAN_EASE = 'power2.out';
+
+          var vp = document.querySelector('.viewport');
+          var stage = document.querySelector('.stage');
+          if (!vp || !stage) return;
+
+          var S = window.SCENE_DATA || { characters: [], segments: [] };
+          var charById = {};
+          (S.characters || []).forEach(function (c) { charById[c.id] = c; });
+
+          var outW = parseInt(vp.dataset.width, 10) || STAGE_W;
+          var outH = parseInt(vp.dataset.height, 10) || STAGE_H;
+          var mode = vp.dataset.viewMode === 'portrait' ? 'portrait' : 'landscape';
+          var firstSpeaker = (S.characters && S.characters[0] && S.characters[0].id) || null;
+          var lastSpeaker = firstSpeaker;
+
+          function activeSpeakerAt(t) {
+            var segs = S.segments || [];
+            for (var i = 0; i < segs.length; i++) {
+              var s = segs[i];
+              if (t >= s.startAt && t < s.startAt + s.duration) return s.speaker;
+            }
+            return lastSpeaker;
+          }
+
+          function computeCamera(speakerId) {
+            if (mode === 'landscape') return { x: 0, y: 0, scale: 1 };
+            var ch = charById[speakerId];
+            var nx = ch ? ch.x : 0.5;
+            var ny = ch ? Math.max(0, ch.y - FACE_OFFSET) : 0.5;
+            var faceX = nx * STAGE_W;
+            var faceY = ny * STAGE_H;
+            // Cover the viewport by whichever axis has the tighter ratio,
+            // so neither side letterboxes.
+            var s = Math.max(outW / STAGE_W, outH / STAGE_H);
+            var dx = (STAGE_W / 2 - faceX) * s;
+            var dy = (STAGE_H / 2 - faceY) * s;
+            var halfVW = outW / 2, halfVH = outH / 2;
+            var halfSW = STAGE_W * s / 2, halfSH = STAGE_H * s / 2;
+            var maxDx = Math.max(0, halfSW - halfVW);
+            var maxDy = Math.max(0, halfSH - halfVH);
+            if (dx > maxDx) dx = maxDx;
+            if (dx < -maxDx) dx = -maxDx;
+            if (dy > maxDy) dy = maxDy;
+            if (dy < -maxDy) dy = -maxDy;
+            return { x: dx, y: dy, scale: s };
+          }
+
+          // Initial camera — snap into position before the first paint
+          // so neither preview nor render flashes an un-cropped frame.
+          var init = computeCamera(lastSpeaker);
+          gsap.set(stage, init);
+
+          // Preview: the parent posts mode-switch messages into the iframe.
+          // Render never receives these (no parent driver), so mode stays
+          // as baked.
+          //
+          // On mode change we also resize the viewport element itself —
+          // the preview HTML is always built with the landscape viewport
+          // size baked, and the toggle needs to flip that at runtime so
+          // the fit script re-scales and the camera math uses the correct
+          // outW/outH.
+          window.addEventListener('message', function (ev) {
+            var d = ev.data || {};
+            if (d.type !== 'cartoonstudio:viewMode') return;
+            var next = d.mode === 'portrait' ? 'portrait' : 'landscape';
+            if (next === mode) return;
+            mode = next;
+            outW = mode === 'portrait' ? STAGE_H : STAGE_W;
+            outH = mode === 'portrait' ? STAGE_W : STAGE_H;
+            vp.style.width = outW + 'px';
+            vp.style.height = outH + 'px';
+            vp.dataset.width = String(outW);
+            vp.dataset.height = String(outH);
+            // Kick the fit script (it listens for resize).
+            window.dispatchEvent(new Event('resize'));
+            var c = computeCamera(lastSpeaker || firstSpeaker);
+            gsap.to(stage, {
+              x: c.x, y: c.y, scale: c.scale,
+              duration: PAN_DURATION, ease: PAN_EASE,
+            });
+          });
+
+          // Tick hook for player.js (preview path). On each animation
+          // frame, detect speaker change and tween the camera. The render
+          // path doesn't load player.js — it relies on the baked timeline
+          // tweens below instead.
+          window.__agentParkCamera = {
+            mode: function () { return mode; },
+            computeCamera: computeCamera,
+            onTick: function (t) {
+              if (mode !== 'portrait') return;
+              var sp = activeSpeakerAt(t);
+              if (sp && sp !== lastSpeaker) {
+                lastSpeaker = sp;
+                var c = computeCamera(sp);
+                gsap.to(stage, {
+                  x: c.x, y: c.y, scale: c.scale,
+                  duration: PAN_DURATION, ease: PAN_EASE,
+                });
+              }
+            },
+            onSeek: function (t) {
+              if (mode !== 'portrait') return;
+              var sp = activeSpeakerAt(t) || firstSpeaker;
+              lastSpeaker = sp;
+              gsap.set(stage, computeCamera(sp));
+            },
+          };
         })();
       </script>
       <script>
@@ -228,6 +406,31 @@ ${audioTags}
               tl.set(rigSel + " .mouth-X", { opacity: 1 }, endT);
             }
           });
+
+          // Portrait render: bake per-segment camera pans into the same
+          // timeline HyperFrames seeks per frame. We pull the compute fn
+          // off the camera manager so the math stays in one place. The
+          // lead-in (0.15s) makes the pan finish just as the new voice
+          // begins — matches how a real edit would cut.
+          var cam = window.__agentParkCamera;
+          var stage = document.querySelector('.stage');
+          if (cam && stage && cam.mode() === 'portrait') {
+            var PAN_LEAD = 0.15;
+            var PAN_DURATION = 0.4;
+            var lastSpeaker = null;
+            S.segments.forEach(function (seg) {
+              if (seg.speaker === lastSpeaker) return;
+              lastSpeaker = seg.speaker;
+              var c = cam.computeCamera(seg.speaker);
+              var t = Math.max(0, seg.startAt - PAN_LEAD);
+              tl.to(
+                stage,
+                { x: c.x, y: c.y, scale: c.scale, duration: PAN_DURATION, ease: 'power2.out' },
+                t,
+              );
+            });
+          }
+
           window.__timelines["${show.id}"] = tl;
           // Expose to the preview-only player.js for the RAF loop.
           window.__agentPark = { tl: tl, duration: S.duration };
@@ -285,6 +488,7 @@ const PLAYER_JS = `(function () {
         a.play().catch(function () {});
       }
     });
+    if (window.__agentParkCamera) window.__agentParkCamera.onTick(t);
     window.parent.postMessage({ type: 'cartoonstudio:tick', t: t }, '*');
     if (t < duration) {
       rafId = requestAnimationFrame(tick);
@@ -326,6 +530,7 @@ const PLAYER_JS = `(function () {
       if (elapsed >= s + parseFloat(a.dataset.duration)) played[a.id] = true;
     });
     tl.time(elapsed);
+    if (window.__agentParkCamera) window.__agentParkCamera.onSeek(elapsed);
   }
   window.__player = {
     duration: duration,
